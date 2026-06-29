@@ -1,30 +1,36 @@
 version: 0.2
 
+env:
+  variables:
+    AWS_REGION: "us-east-1"
+    ECR_REPO_NAME: "front-end-aws"
+    CONTAINER_NAME: "front-end-aws-container"
+
 phases:
-  install:
-    runtime-versions:
-      nodejs: 18.20.5
-   
+  pre_build:
     commands:
-        - npm install
-       
+      - echo Logging in to Amazon ECR...
+      - AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+      - ECR_URI=$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$ECR_REPO_NAME
+      - aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $ECR_URI
+      - IMAGE_TAG=$(echo $CODEBUILD_RESOLVED_SOURCE_VERSION | cut -c1-7)
+
   build:
     commands:
-        # run build script
-        - npm run build
+      - echo Building Docker image...
+      - docker build -t $ECR_URI:$IMAGE_TAG .
+      - docker tag $ECR_URI:$IMAGE_TAG $ECR_URI:latest
 
   post_build:
     commands:
-      - chmod +x scripts/*.sh
-     
+      - echo Pushing image to ECR...
+      - docker push $ECR_URI:$IMAGE_TAG
+      - docker push $ECR_URI:latest
+      - echo Writing imagedefinitions.json...
+      - printf '[{"name":"%s","imageUri":"%s"}]' $CONTAINER_NAME $ECR_URI:$IMAGE_TAG > imagedefinitions.json
+
 artifacts:
-  # include all files required to run the application
   files:
+    - imagedefinitions.json
     - appspec.yml
-    - dist/**/*
-    - scripts/**/*
-  discard-paths: no
-    #- src/**/*
-    #- package.json
-    #- appspec.yml
-    #- scripts/**/*
+    - taskdef.json
